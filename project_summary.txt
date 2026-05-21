@@ -1,0 +1,151 @@
+======================================================================
+  PROJECT SUMMARY — 360° Panorama Generator
+  Date: 18 May 2026
+======================================================================
+
+WHAT WAS BUILT
+--------------
+A complete Python program called "panorama_360.py" that takes a video
+file (where the camera stands still and rotates 360° horizontally) and
+produces a single 360° equirectangular panorama image saved as
+"panorama_360.jpg".
+
+----------------------------------------------------------------------
+FILE CREATED
+----------------------------------------------------------------------
+  panorama_360.py
+  Location: C:\Users\aksha\OneDrive\Desktop\360 panorama\
+
+----------------------------------------------------------------------
+PIPELINE (9 STAGES — all in separate functions)
+----------------------------------------------------------------------
+
+  Stage 1 — Frame Extraction
+    Function : extract_frames()
+    What it does : Opens the video with OpenCV, reads every Nth frame
+                   (default N=8), and returns a list of BGR images.
+
+  Stage 2 — Cylindrical Pre-Warp
+    Functions : estimate_focal_length(), cylindrical_warp_single()
+    What it does : Projects each frame onto a virtual cylinder surface.
+                   This converts horizontal camera rotation into a pure
+                   horizontal translation, making stitching far more
+                   accurate. Focal length is estimated from frame width
+                   assuming a 60° horizontal field-of-view.
+
+  Stage 3 — Feature Detection
+    Functions : build_detector(), detect_features()
+    What it does : Detects keypoints and computes descriptors for every
+                   cylindrically-warped frame.
+                   - Prefers SIFT (more accurate, scale invariant)
+                   - Falls back to ORB automatically if SIFT is
+                     unavailable in the installed OpenCV build.
+
+  Stage 4 — Feature Matching
+    Functions : build_matcher(), match_pair()
+    What it does : Matches descriptors between consecutive frame pairs
+                   using kNN matching (k=2) followed by Lowe's ratio
+                   test (threshold 0.75) to filter weak matches.
+                   - FLANN matcher used with SIFT
+                   - BF Hamming matcher used with ORB
+
+  Stage 5 — Homography Estimation
+    Functions : estimate_homography(), compute_pairwise_homographies()
+    What it does : For each consecutive pair of frames, computes a 3×3
+                   homography matrix using RANSAC to handle outliers.
+                   Assumes pure rotational camera motion. Falls back to
+                   identity matrix if too few inlier matches are found.
+
+  Stage 6 — Accumulate Transforms & Canvas Bounds
+    Functions : accumulate_transforms(), compute_canvas_bounds()
+    What it does : Chains all pairwise homographies into cumulative
+                   transforms (frame i → frame 0 coordinates). Projects
+                   all frame corners to find the minimum canvas size
+                   needed to hold the entire stitched result.
+
+  Stage 7 — Warp & Feather-Blend Stitching
+    Functions : warp_frames(), create_feather_mask()
+    What it does : Warps every frame onto the shared canvas using its
+                   cumulative homography. Uses a Gaussian feather weight
+                   mask (high weight at frame centre, fades at borders)
+                   so overlapping regions blend smoothly instead of
+                   showing hard edges. All frames are accumulated in
+                   float64 then normalised.
+
+  Stage 8 — Equirectangular Projection
+    Function : to_equirectangular()
+    What it does : Remaps the wide stitched panorama into the standard
+                   equirectangular (lon-lat) format (default 8000×4000
+                   pixels). Each output pixel is addressed by its
+                   longitude (−180°…+180°) and latitude (+90°…−90°),
+                   making the result directly usable as a spherical /
+                   VR panorama texture.
+
+  Stage 9 — Seam Blending
+    Function : blend_seams()
+    What it does : Detects remaining colour seams by analysing horizontal
+                   gradient spikes across columns. Applies a Gaussian
+                   blur only at seam locations (not the whole image) to
+                   remove visible colour jumps without losing sharpness
+                   elsewhere.
+
+----------------------------------------------------------------------
+BUGS FOUND & FIXED IN VERSION 2
+----------------------------------------------------------------------
+
+  Bug 1 — cylindrical_warp_single() produced wrong y_grid
+    Problem : Used np.outer() which gave incorrect shape and values.
+    Fix     : Replaced with correct broadcast formula:
+              y_grid = (y_dst[:,None] - cy) / cos_t[None,:] + cy
+
+  Bug 2 — blend_seams() was a complete no-op
+    Problem : alpha was set to np.ones(...), so the blend formula
+              (orig * 1 + blurred * 0) returned the original unchanged.
+    Fix     : Replaced with gradient-based seam detection that only
+              blends pixels near actual colour discontinuities.
+
+  Bug 3 — match_features() had wrong return type & was dead code
+    Problem : Function returned a 3-tuple but was declared as returning
+              2 arrays; it was never called by the pipeline anyway.
+    Fix     : Removed entirely. Replaced by clean match_pair() function
+              used directly in compute_pairwise_homographies().
+
+  Bug 4 — warp_frames() computed mask_w but never used it
+    Problem : A valid-pixel binary mask was computed on every iteration
+              but the result was silently discarded.
+    Fix     : Removed the unused variable; feather mask now serves both
+              purposes (validity + blending weight).
+
+  Bug 5 — accumulate_transforms() had unused variable
+    Problem : n_frames was assigned but never referenced.
+    Fix     : Removed.
+
+----------------------------------------------------------------------
+HOW TO RUN
+----------------------------------------------------------------------
+
+  Step 1 — Install dependencies (one time only):
+    pip install opencv-contrib-python numpy
+
+  Step 2 — Run:
+    python panorama_360.py  path\to\your_video.mp4
+
+  Step 3 — Output:
+    panorama_360.jpg  (saved in the same folder as the video)
+
+----------------------------------------------------------------------
+TUNEABLE SETTINGS (top of panorama_360.py)
+----------------------------------------------------------------------
+
+  FRAME_STEP      = 8      Extract every 8th frame (lower = more frames)
+  MAX_FEATURES    = 3000   SIFT/ORB keypoints per frame
+  MATCH_RATIO     = 0.75   Lowe ratio test threshold
+  MIN_MATCH_COUNT = 20     Minimum inliers to accept a homography
+  OUTPUT_WIDTH    = 8000   Final equirectangular width (px)
+  OUTPUT_HEIGHT   = 4000   Final equirectangular height (px)
+  BLEND_SIGMA     = 30     Gaussian seam-blend kernel size
+  FOV_H_DEG       = 60.0   Assumed camera horizontal field-of-view
+
+----------------------------------------------------------------------
+END OF SUMMARY
+----------------------------------------------------------------------

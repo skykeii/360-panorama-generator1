@@ -1,0 +1,763 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>360° Virtual Tour — Multi-Room Viewer</title>
+  <meta name="description" content="Immersive multi-room 360° virtual tour viewer. Navigate through panoramic rooms with smooth transitions using equirectangular imagery." />
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Pannellum CDN -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pannellum@2.5.6/build/pannellum.css" />
+  <script src="https://cdn.jsdelivr.net/npm/pannellum@2.5.6/build/pannellum.js"></script>
+
+  <style>
+    /* ── Reset & base ─────────────────────────────────────────────────── */
+    *, *::before, *::after {
+      margin: 0; padding: 0; box-sizing: border-box;
+    }
+
+    :root {
+      --accent:       #7c6fff;
+      --accent-2:     #48cfad;
+      --accent-glow:  rgba(124, 111, 255, 0.35);
+      --surface:      rgba(255, 255, 255, 0.05);
+      --border:       rgba(255, 255, 255, 0.08);
+      --text-primary: #f0f0f8;
+      --text-muted:   #7878a0;
+      --bg-deep:      #08080f;
+      --bg-header:    rgba(12, 12, 24, 0.92);
+      --btn-disabled: rgba(255,255,255,0.12);
+      --transition:   cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    html, body {
+      height: 100%;
+      background: var(--bg-deep);
+      font-family: 'Inter', system-ui, sans-serif;
+      color: var(--text-primary);
+      overflow: hidden;
+    }
+
+    /* ── Layout shell ─────────────────────────────────────────────────── */
+    .shell {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+    }
+
+    /* ── Header ────────────────────────────────────────────────────────── */
+    header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 10px 24px;
+      background: var(--bg-header);
+      border-bottom: 1px solid var(--border);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      flex-shrink: 0;
+      z-index: 100;
+    }
+
+    .logo-orb {
+      width: 38px; height: 38px;
+      border-radius: 50%;
+      background: conic-gradient(from 0deg, var(--accent), var(--accent-2), var(--accent));
+      display: flex; align-items: center; justify-content: center;
+      font-size: 17px;
+      box-shadow: 0 0 16px var(--accent-glow);
+      animation: orbPulse 3s ease-in-out infinite;
+      flex-shrink: 0;
+    }
+
+    @keyframes orbPulse {
+      0%, 100% { box-shadow: 0 0 16px var(--accent-glow); }
+      50%       { box-shadow: 0 0 28px rgba(124,111,255,0.55); }
+    }
+
+    .header-titles { flex: 1; min-width: 0; }
+
+    .header-titles h1 {
+      font-size: 1rem;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+      background: linear-gradient(120deg, #a78bfa, #67e8f9 60%, #48cfad);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .room-subtitle {
+      font-size: 0.72rem;
+      color: var(--text-muted);
+      font-weight: 400;
+      margin-top: 1px;
+      letter-spacing: 0.4px;
+      transition: color 0.3s var(--transition);
+    }
+
+    /* ── Room pill counter ─────────────────────────────────────────────── */
+    .room-pill {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      padding: 5px 14px;
+      font-size: 0.75rem;
+      color: var(--accent-2);
+      letter-spacing: 0.5px;
+      flex-shrink: 0;
+    }
+
+    .room-pill .room-num {
+      font-size: 1rem;
+      font-weight: 700;
+      color: var(--text-primary);
+      min-width: 1.4ch;
+      text-align: center;
+      transition: transform 0.25s var(--transition), opacity 0.25s;
+    }
+
+    .room-pill .sep { color: var(--text-muted); font-size: 0.8rem; }
+
+    /* ── Viewer area ───────────────────────────────────────────────────── */
+    .viewer-wrap {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+    }
+
+    #panorama-viewer {
+      width: 100%;
+      height: 100%;
+    }
+
+    /* ── Fade overlay (snappy transition effect) ───────────────────────── */
+    .fade-overlay {
+      position: absolute;
+      inset: 0;
+      background: var(--bg-deep);
+      opacity: 0;
+      pointer-events: none;
+      z-index: 20;
+      transition: opacity 0.18s var(--transition);
+    }
+    .fade-overlay.active { opacity: 1; pointer-events: all; }
+
+    /* ── Navigation buttons ────────────────────────────────────────────── */
+    .nav-btn {
+      position: absolute;
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 30;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 14px 22px;
+      border: none;
+      border-radius: 50px;
+      cursor: pointer;
+      font-family: inherit;
+      font-size: 0.82rem;
+      font-weight: 600;
+      letter-spacing: 0.5px;
+      outline: none;
+      transition:
+        background 0.25s var(--transition),
+        box-shadow  0.25s var(--transition),
+        transform   0.2s  var(--transition),
+        opacity     0.25s var(--transition);
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    /* Glassmorphism style */
+    .nav-btn:not(:disabled) {
+      background: rgba(20, 20, 40, 0.72);
+      border: 1px solid rgba(124, 111, 255, 0.4);
+      color: var(--text-primary);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      box-shadow:
+        0 4px 24px rgba(0,0,0,0.5),
+        0 0 0 0 var(--accent-glow);
+    }
+
+    .nav-btn:not(:disabled):hover {
+      background: rgba(124, 111, 255, 0.22);
+      border-color: rgba(124, 111, 255, 0.7);
+      box-shadow:
+        0 8px 32px rgba(0,0,0,0.6),
+        0 0 20px var(--accent-glow);
+      transform: translateY(calc(-50% - 2px));
+    }
+
+    .nav-btn:not(:disabled):active {
+      transform: translateY(calc(-50% + 1px));
+      box-shadow: 0 2px 12px rgba(0,0,0,0.5);
+    }
+
+    .nav-btn:disabled {
+      background: var(--btn-disabled);
+      border: 1px solid rgba(255,255,255,0.06);
+      color: rgba(255,255,255,0.25);
+      cursor: not-allowed;
+      box-shadow: none;
+    }
+
+    #btn-prev { left: 24px; }
+    #btn-next { right: 24px; }
+
+    /* Arrow icons inside buttons */
+    .nav-btn .arrow {
+      font-size: 1.1rem;
+      line-height: 1;
+      transition: transform 0.2s var(--transition);
+    }
+
+    #btn-prev:not(:disabled):hover .arrow { transform: translateX(-3px); }
+    #btn-next:not(:disabled):hover .arrow { transform: translateX(3px); }
+
+    /* ── Thumbnail strip / room dots ───────────────────────────────────── */
+    .room-dots {
+      position: absolute;
+      bottom: 72px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 8px;
+      z-index: 30;
+      padding: 8px 14px;
+      background: rgba(8, 8, 15, 0.65);
+      border: 1px solid var(--border);
+      border-radius: 30px;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+    }
+
+    .dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: rgba(255,255,255,0.2);
+      border: none;
+      cursor: pointer;
+      transition: background 0.25s var(--transition), transform 0.25s var(--transition), width 0.3s var(--transition);
+      padding: 0;
+      outline: none;
+    }
+
+    .dot.active {
+      background: var(--accent);
+      width: 22px;
+      border-radius: 4px;
+      box-shadow: 0 0 8px var(--accent-glow);
+    }
+
+    .dot:not(.active):hover {
+      background: rgba(255,255,255,0.45);
+      transform: scale(1.25);
+    }
+
+    /* ── Loading spinner ───────────────────────────────────────────────── */
+    .loading-overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: rgba(8,8,15,0.85);
+      z-index: 40;
+      gap: 16px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s;
+    }
+    .loading-overlay.visible { opacity: 1; pointer-events: all; }
+
+    .spinner {
+      width: 44px; height: 44px;
+      border: 3px solid rgba(124,111,255,0.2);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .loading-text {
+      font-size: 0.9rem;
+      color: var(--text-primary);
+      text-align: center;
+      line-height: 1.6;
+      letter-spacing: 0.5px;
+    }
+
+    /* ── Hint bar ──────────────────────────────────────────────────────── */
+    .hint-bar {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 24px;
+      padding: 7px 20px;
+      background: rgba(8, 8, 15, 0.95);
+      border-top: 1px solid var(--border);
+      font-size: 0.72rem;
+      color: var(--text-muted);
+      flex-shrink: 0;
+      flex-wrap: wrap;
+    }
+
+    .hint-bar span { display: flex; align-items: center; gap: 5px; }
+
+    .hint-bar kbd {
+      background: rgba(255,255,255,0.07);
+      border: 1px solid rgba(255,255,255,0.14);
+      border-radius: 4px;
+      padding: 1px 6px;
+      font-size: 0.68rem;
+      font-family: 'Inter', monospace;
+      color: #aaa;
+    }
+
+    /* ── Pannellum overrides ───────────────────────────────────────────── */
+    .pnlm-about-msg { display: none !important; }
+    .pnlm-load-button { display: none !important; }
+
+    /* ── Keyframe: room number flip ────────────────────────────────────── */
+    @keyframes flipIn {
+      0%   { opacity: 0; transform: translateY(-8px) scale(0.85); }
+      100% { opacity: 1; transform: translateY(0)    scale(1); }
+    }
+    .room-num.flip { animation: flipIn 0.3s var(--transition) forwards; }
+  </style>
+</head>
+<body>
+
+<div class="shell">
+
+  <!-- ── Header ─────────────────────────────────────────────────────────── -->
+  <header>
+    <div class="logo-orb" aria-hidden="true">🌐</div>
+
+    <div class="header-titles">
+      <h1>360° Virtual Tour</h1>
+      <div class="room-subtitle" id="room-subtitle">Loading panoramas…</div>
+    </div>
+
+    <div class="room-pill" aria-label="Current room indicator">
+      Room&nbsp;
+      <span class="room-num" id="room-current">–</span>
+      <span class="sep">/</span>
+      <span id="room-total">–</span>
+    </div>
+  </header>
+
+  <!-- ── Viewer ─────────────────────────────────────────────────────────── -->
+  <div class="viewer-wrap">
+
+    <div id="panorama-viewer"></div>
+
+    <!-- Transition fade overlay -->
+    <div class="fade-overlay" id="fade-overlay" aria-hidden="true"></div>
+
+    <!-- Loading spinner (shown during panorama swap) -->
+    <div class="loading-overlay" id="loading-overlay" role="status" aria-live="polite">
+      <div class="spinner"></div>
+      <div class="loading-text" id="loading-text">Loading panorama…</div>
+    </div>
+
+    <!-- Previous button -->
+    <button
+      class="nav-btn"
+      id="btn-prev"
+      aria-label="Go to previous panorama"
+      disabled
+    >
+      <span class="arrow" aria-hidden="true">←</span>
+      Previous
+    </button>
+
+    <!-- Next button -->
+    <button
+      class="nav-btn"
+      id="btn-next"
+      aria-label="Go to next panorama"
+    >
+      Next
+      <span class="arrow" aria-hidden="true">→</span>
+    </button>
+
+    <!-- Room dots (built dynamically) -->
+    <div class="room-dots" id="room-dots" role="tablist" aria-label="Room selector"></div>
+
+  </div>
+
+  <!-- ── Hint bar ───────────────────────────────────────────────────────── -->
+  <div class="hint-bar">
+    <span>🖱️ Drag to look around</span>
+    <span><kbd>← →</kbd> Navigate rooms</span>
+    <span><kbd>+</kbd><kbd>−</kbd> Zoom</span>
+    <span><kbd>F</kbd> Fullscreen</span>
+    <span>🖱️ Scroll to zoom</span>
+  </div>
+
+</div><!-- /.shell -->
+
+<script>
+  // ═══════════════════════════════════════════════════════════════════════════
+  //  CONFIGURATION
+  //  ─────────────────────────────────────────────────────────────────────────
+  //  Each entry maps to a file generated by panorama_360.py inside
+  //  the output_panoramas/ folder.
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  const PANORAMAS = [
+    { src: 'output_panoramas/pano_1.jpg', label: 'Room 1' },
+    { src: 'output_panoramas/pano_2.jpg', label: 'Room 2' },
+    { src: 'output_panoramas/pano_3.jpg', label: 'Room 3' },
+  ];
+
+  // Pannellum default configuration applied to every scene
+  const VIEWER_DEFAULTS = {
+    type:                        'equirectangular',
+    autoLoad:                    true,
+    autoRotate:                  -1.5,
+    autoRotateInactivityDelay:   4000,
+    compass:                     false,
+    showZoomCtrl:                true,
+    showFullscreenCtrl:          true,
+    mouseZoom:                   true,
+    hfov:                        100,
+    minHfov:                     40,
+    maxHfov:                     120,
+    pitch:                       0,
+    yaw:                         0,
+  };
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  //  STATE & PERFORMANCE CACHE
+  // ═══════════════════════════════════════════════════════════════════════════
+  let viewer       = null;
+  let currentIndex = 0;
+  let isTransiting = false;
+  let loadTimer    = null;            // safety timeout handle
+
+  const totalRooms      = PANORAMAS.length;
+  const LOAD_TIMEOUT_MS = 10000;      // snappier safety timeout (10 s)
+
+  // Memory cache to keep preloaded image elements alive, preventing garbage collection
+  const preloadedImages = {};
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  //  DOM REFERENCES
+  // ═══════════════════════════════════════════════════════════════════════════
+  const btnPrev        = document.getElementById('btn-prev');
+  const btnNext        = document.getElementById('btn-next');
+  const fadeOverlay    = document.getElementById('fade-overlay');
+  const loadingOverlay = document.getElementById('loading-overlay');
+  const loadingText    = document.getElementById('loading-text');
+  const roomCurrent    = document.getElementById('room-current');
+  const roomTotal      = document.getElementById('room-total');
+  const roomSubtitle   = document.getElementById('room-subtitle');
+  const roomDots       = document.getElementById('room-dots');
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  //  PERFORMANCE: BACKGROUND PRELOADING SYSTEM
+  // ═══════════════════════════════════════════════════════════════════════════
+  
+  // Preload adjacent rooms (prev/next) relative to current index
+  function preloadNeighbors(idx) {
+    const neighbors = [idx - 1, idx + 1];
+    neighbors.forEach(nIdx => {
+      if (nIdx >= 0 && nIdx < totalRooms) {
+        const src = PANORAMAS[nIdx].src;
+        if (!preloadedImages[src]) {
+          console.log(`[Tour] Preloading neighbor index ${nIdx}: ${src}`);
+          const img = new Image();
+          img.src = src; // Loads image directly into browser disk/memory cache
+          preloadedImages[src] = img;
+        }
+      }
+    });
+  }
+
+  // Preload all remaining rooms in background after initial page load
+  function preloadAll() {
+    PANORAMAS.forEach((pano, idx) => {
+      if (!preloadedImages[pano.src]) {
+        const img = new Image();
+        img.src = pano.src;
+        preloadedImages[pano.src] = img;
+      }
+    });
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  //  LOADING OVERLAY HELPERS  (always has a timeout safety net)
+  // ═══════════════════════════════════════════════════════════════════════════
+  function showLoading(msg) {
+    clearTimeout(loadTimer);
+    loadingText.innerHTML = msg || 'Loading panorama…';
+    loadingOverlay.classList.add('visible');
+
+    // Safety net: force clear loading state if browser stalls
+    loadTimer = setTimeout(() => {
+      hideLoading();
+      isTransiting = false;
+      fadeOverlay.classList.remove('active');
+      console.warn('[Tour] Load timed out; forcing view overlay clear');
+    }, LOAD_TIMEOUT_MS);
+  }
+
+  function hideLoading() {
+    clearTimeout(loadTimer);
+    loadingOverlay.classList.remove('visible');
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  //  PRE-FLIGHT: check if file exists (no cache-buster to leverage preloading!)
+  // ═══════════════════════════════════════════════════════════════════════════
+  function checkImageExists(src) {
+    return new Promise((resolve) => {
+      // If already preloaded and complete, return instantly
+      if (preloadedImages[src] && preloadedImages[src].complete) {
+        resolve(true);
+        return;
+      }
+      
+      // Check via Image load (allowing high speed cache hits!)
+      const img = new Image();
+      img.onload  = () => {
+        preloadedImages[src] = img; // Add to cache pool
+        resolve(true);
+      };
+      img.onerror = () => resolve(false);
+      img.src = src;
+    });
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  //  BUILD ROOM DOTS
+  // ═══════════════════════════════════════════════════════════════════════════
+  function buildDots() {
+    roomDots.innerHTML = '';
+    PANORAMAS.forEach((_, i) => {
+      const dot = document.createElement('button');
+      dot.className   = 'dot' + (i === 0 ? ' active' : '');
+      dot.id          = `dot-${i}`;
+      dot.title       = PANORAMAS[i].label || `Room ${i + 1}`;
+      dot.setAttribute('role', 'tab');
+      dot.setAttribute('aria-label', dot.title);
+      dot.setAttribute('aria-selected', i === 0 ? 'true' : 'false');
+      dot.addEventListener('click', () => navigateTo(i));
+      roomDots.appendChild(dot);
+    });
+  }
+
+  function updateDots(idx) {
+    document.querySelectorAll('.dot').forEach((dot, i) => {
+      dot.classList.toggle('active', i === idx);
+      dot.setAttribute('aria-selected', i === idx ? 'true' : 'false');
+    });
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  //  UI STATE SYNC
+  // ═══════════════════════════════════════════════════════════════════════════
+  function syncUI(idx) {
+    btnPrev.disabled = (idx === 0);
+    btnNext.disabled = (idx === totalRooms - 1);
+
+    roomCurrent.classList.remove('flip');
+    void roomCurrent.offsetWidth; // Reflow
+    roomCurrent.textContent = idx + 1;
+    roomCurrent.classList.add('flip');
+
+    roomTotal.textContent    = totalRooms;
+    roomSubtitle.textContent = PANORAMAS[idx].label || `Room ${idx + 1}`;
+
+    updateDots(idx);
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  //  CORE: load / swap Pannellum instance
+  // ═══════════════════════════════════════════════════════════════════════════
+  function loadViewer(idx) {
+    const pano  = PANORAMAS[idx];
+    const label = pano.label || `Room ${idx + 1}`;
+
+    // Record existing camera parameters to maintain looking orientation
+    let lastPitch = 0;
+    let lastYaw = 0;
+    let lastHfov = 100;
+    
+    if (viewer) {
+      try {
+        lastPitch = viewer.getPitch();
+        lastYaw   = viewer.getYaw();
+        lastHfov  = viewer.getHfov();
+        viewer.destroy();
+      } catch (e) { /* ignore */ }
+      viewer = null;
+    }
+
+    const container = document.getElementById('panorama-viewer');
+    container.innerHTML = '';
+
+    viewer = pannellum.viewer('panorama-viewer', {
+      ...VIEWER_DEFAULTS,
+      panorama: pano.src,
+      pitch: lastPitch, // Keeps looking angle consistent
+      yaw: lastYaw,
+      hfov: lastHfov,
+      strings: { loadingLabel: `Loading ${label}…` },
+
+      onLoad: () => {
+        console.log('[Tour] ✓ Rendered:', pano.src);
+        hideLoading();
+        fadeOverlay.classList.remove('active');
+        isTransiting = false;
+        
+        // Immediately kick-start preloading of new adjacent rooms
+        preloadNeighbors(idx);
+      },
+
+      onError: (errMsg) => {
+        console.error('[Tour] WebGL error:', errMsg, '→', pano.src);
+        loadingText.innerHTML =
+          `⚠️ Cannot display <b>${label}</b><br>
+           <small style="color:#aaa">
+             WebGL texture failed to upload. Check local file availability.
+           </small>`;
+        clearTimeout(loadTimer);
+        loadTimer = setTimeout(() => {
+          hideLoading();
+          fadeOverlay.classList.remove('active');
+          isTransiting = false;
+        }, 4000);
+      },
+    });
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  //  NAVIGATION  (snappy & cached)
+  // ═══════════════════════════════════════════════════════════════════════════
+  async function navigateTo(idx) {
+    if (idx === currentIndex || isTransiting) return;
+    if (idx < 0 || idx >= totalRooms) return;
+
+    isTransiting = true;
+
+    // Step 1 — snappy fade to black
+    fadeOverlay.classList.add('active');
+    await new Promise(r => setTimeout(r, 180)); // Snappy wait
+
+    // Step 2 — check image exists
+    const pano   = PANORAMAS[idx];
+    const label  = pano.label || `Room ${idx + 1}`;
+    const exists = await checkImageExists(pano.src);
+
+    if (!exists) {
+      console.warn('[Tour] File not found:', pano.src);
+      loadingText.innerHTML =
+        `📂 <b>${pano.src}</b> not found.<br>
+         <small style="color:#aaa">Generate the panorama via python first.</small>`;
+      loadingOverlay.classList.add('visible');
+      clearTimeout(loadTimer);
+      loadTimer = setTimeout(() => {
+        hideLoading();
+        fadeOverlay.classList.remove('active');
+        isTransiting = false;
+      }, 4000);
+      return;
+    }
+
+    // Step 3 — swap scene
+    currentIndex = idx;
+    syncUI(idx);
+    
+    // Only show the loading spinner if the image isn't instantly ready from cache
+    const isCached = preloadedImages[pano.src] && preloadedImages[pano.src].complete;
+    if (!isCached) {
+      showLoading(`Loading ${label}…`);
+    } else {
+      // Still show a split-second loading message to keep UI smooth but skip spinner delay
+      console.log('[Tour] Instant swap (Cached hit!):', pano.src);
+    }
+    
+    loadViewer(idx);
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  //  BUTTON & KEYBOARD LISTENERS
+  // ═══════════════════════════════════════════════════════════════════════════
+  btnPrev.addEventListener('click', () => navigateTo(currentIndex - 1));
+  btnNext.addEventListener('click', () => navigateTo(currentIndex + 1));
+
+  document.addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+    if (e.key === 'ArrowRight' || e.key === 'n' || e.key === 'N') {
+      if (!btnNext.disabled) navigateTo(currentIndex + 1);
+    } else if (e.key === 'ArrowLeft' || e.key === 'p' || e.key === 'P') {
+      if (!btnPrev.disabled) navigateTo(currentIndex - 1);
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  //  INIT — load first panorama, preload rest
+  // ═══════════════════════════════════════════════════════════════════════════
+  async function init() {
+    buildDots();
+    syncUI(0);
+
+    const first  = PANORAMAS[0];
+    const label  = first.label || 'Room 1';
+    const exists = await checkImageExists(first.src);
+
+    if (!exists) {
+      loadingText.innerHTML =
+        `📂 No panoramas found yet.<br><br>
+         <small style="color:#aaa; line-height:1.8">
+           <b>Step 1:</b> Put your videos in <code>input_videos/</code><br>
+           <b>Step 2:</b> Run <code>python panorama_360.py</code><br>
+           <b>Step 3:</b> Serve with <code>python -m http.server 8080</code><br>
+           <b>Step 4:</b> Open <code>http://localhost:8080</code>
+         </small>`;
+      loadingOverlay.classList.add('visible');
+      roomSubtitle.textContent = 'Waiting for panoramas…';
+      btnNext.disabled = true;
+      btnPrev.disabled = true;
+      return;
+    }
+
+    // Load first room immediately
+    showLoading(`Loading ${label}…`);
+    loadViewer(0);
+
+    // Warm up the neighborhood preloading
+    preloadNeighbors(0);
+    
+    // Smoothly preload remaining files when browser becomes idle
+    if (window.requestIdleCallback) {
+      window.requestIdleCallback(preloadAll);
+    } else {
+      setTimeout(preloadAll, 1000);
+    }
+  }
+
+  init();
+</script>
+
+</body>
+</html>
